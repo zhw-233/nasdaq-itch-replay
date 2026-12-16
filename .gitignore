@@ -1,0 +1,15 @@
+# 学习资料
+/docs/learning/
+
+# CLion 本地配置
+/.idea/
+
+# CMake 构建产物
+/cmake-build-*/
+/out/
+
+# Python 虚拟环境
+/.venv/
+
+# macOS 系统文件
+.DS_Store
