@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <unordered_map>
 
 namespace itch {
     enum class Side {
@@ -39,6 +40,20 @@ namespace itch {
         Bbo bbo() const;
 
     private:
-        std::map<std::uint32_t, std::uint64_t> bids_;
+        struct Order {
+            Side side;
+            std::uint32_t price;
+            std::uint32_t remaining;
+        };
+
+        using Levels = std::map<std::uint32_t, std::uint64_t>;
+        using Orders = std::unordered_map<std::uint64_t, Order>;
+
+        Orders orders_;
+        Levels bids_;
+        Levels asks_;
+
+        Levels& levels(Side side);
+        void add(std::uint64_t id, Order order);
     };
 }
