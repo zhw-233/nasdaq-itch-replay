@@ -53,7 +53,12 @@ namespace itch {
         Levels bids_;
         Levels asks_;
 
-        Levels& levels(Side side);
+        Levels &levels(Side side);
+
         void add(std::uint64_t id, Order order);
+
+        Orders::iterator find_order(std::uint64_t id);
+
+        void reduce(Orders::iterator entry, std::uint32_t shares);
     };
 }
