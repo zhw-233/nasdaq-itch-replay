@@ -18,3 +18,5 @@ add_executable(book-test tests/book_test.cpp)
 target_link_libraries(book-test PRIVATE itch_book)
 
 add_test(NAME order-book COMMAND book-test)
+
+add_executable(frame-check src/replay.cpp)
