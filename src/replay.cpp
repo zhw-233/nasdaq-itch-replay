@@ -1,7 +1,10 @@
+#include "itch/book.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -95,6 +98,135 @@ namespace itch {
         std::string buffer_;
         Position next_position_;
     };
+
+    std::uint32_t u32(const char *data) {
+        return static_cast<std::uint32_t>(itch::big_endian(data, 4));
+    }
+
+    std::size_t message_size(char type) {
+        switch (type) {
+            case 'S': return 12;
+            case 'R': return 39;
+            case 'H': return 25;
+            case 'Y': return 20;
+            case 'L': return 26;
+            case 'V': return 35;
+            case 'W': return 12;
+            case 'K': return 28;
+            case 'J': return 35;
+            case 'h': return 21;
+            case 'A': return 36;
+            case 'F': return 40;
+            case 'E': return 31;
+            case 'C': return 36;
+            case 'X': return 23;
+            case 'D': return 19;
+            case 'U': return 35;
+            case 'P': return 44;
+            case 'Q': return 40;
+            case 'B': return 19;
+            case 'I': return 50;
+            case 'N': return 20;
+            case 'O': return 48;
+            default: return 0;
+        }
+    }
+
+    std::optional<Event> decode_order(
+        std::string_view body,
+        const Position &position
+    ) {
+        if (body.empty()) {
+            position.fail("empty ITCH message");
+        }
+
+        const char type = body.front();
+        const auto expected = message_size(type);
+
+        if (expected == 0) {
+            position.fail(
+                "unknown ITCH message type (byte " +
+                std::to_string(static_cast<unsigned char>(type)) +
+                ")"
+            );
+        }
+
+        if (body.size() != expected) {
+            position.fail(
+                std::string("invalid length for ") + type +
+                ": expected " + std::to_string(expected) +
+                ", got " + std::to_string(body.size())
+            );
+        }
+
+        const char *data = body.data();
+
+        Event event{};
+        event.type = type;
+
+        switch (type) {
+            case 'A':
+            case 'F':
+                if (body[19] != 'B' && body[19] != 'S') {
+                    position.fail("invalid buy/sell indicator");
+                }
+
+                event.side = body[19] == 'B'
+                                 ? Side::Buy
+                                 : Side::Sell;
+
+                event.shares = u32(data + 20);
+                event.price = u32(data + 32);
+
+                break;
+
+            case 'E':
+            case 'C':
+            case 'X':
+                event.shares = u32(data + 19);
+                break;
+
+            case 'D':
+                break;
+
+            case 'U':
+                event.new_id = big_endian(data + 19, 8);
+                event.shares = u32(data + 27);
+                event.price = u32(data + 31);
+                break;
+
+            default:
+                return std::nullopt;
+        }
+
+        event.id = big_endian(data + 11, 8);
+
+        return event;
+    }
+
+    void print_order(const Event &event) {
+        std::cout << " id=" << event.id;
+
+        const bool is_add =
+                event.type == 'A' || event.type == 'F';
+
+        if (is_add) {
+            std::cout << " side="
+                    << (event.side == Side::Buy ? 'B' : 'S');
+        }
+
+        if (event.type == 'U') {
+            std::cout << " new_id=" << event.new_id;
+        }
+
+        if (event.type != 'D') {
+            std::cout << " shares=" << event.shares;
+        }
+
+        if (is_add || event.type == 'U') {
+            std::cout << " price=" << event.price;
+        }
+    }
 }
 
 int main(int argc, char *argv[]) {
@@ -115,18 +247,29 @@ int main(int argc, char *argv[]) {
         std::string_view body;
 
         std::size_t count = 0;
+        std::size_t order_events = 0;
 
         while (reader.next(body)) {
             const auto &pos = reader.position;
 
+            const auto event = itch::decode_order(body, pos);
+
             std::cout << pos.record_no << ' '
                     << pos.byte_offset << ' '
-                    << body.front() << '\n';
+                    << body.front();
+
+            if (event) {
+                order_events++;
+                itch::print_order(*event);
+            }
+
+            std::cout << '\n';
 
             count++;
         }
 
         std::cout << "records=" << count
+                << " order_events=" << order_events
                 << " binary_end="
                 << (reader.binary_end ? "yes" : "no")
                 << '\n';
