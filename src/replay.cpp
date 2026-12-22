@@ -1,5 +1,7 @@
 #include "itch/book.hpp"
+#include "itch/replay.hpp"
 
+#include <iomanip>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -132,19 +134,17 @@ namespace itch {
         }
     }
 
-    std::optional<Event> decode_order(
-        std::string_view body,
-        const Position &position
-    ) {
+    char checked_type(std::string_view body,
+                      const Position &pos) {
         if (body.empty()) {
-            position.fail("empty ITCH message");
+            pos.fail("empty ITCH message");
         }
 
         const char type = body.front();
         const auto expected = message_size(type);
 
         if (expected == 0) {
-            position.fail(
+            pos.fail(
                 "unknown ITCH message type (byte " +
                 std::to_string(static_cast<unsigned char>(type)) +
                 ")"
@@ -152,23 +152,30 @@ namespace itch {
         }
 
         if (body.size() != expected) {
-            position.fail(
+            pos.fail(
                 std::string("invalid length for ") + type +
                 ": expected " + std::to_string(expected) +
                 ", got " + std::to_string(body.size())
             );
         }
 
+        return type;
+    }
+
+    std::optional<Event> decode_order(
+        std::string_view body,
+        const Position &pos
+    ) {
         const char *data = body.data();
 
         Event event{};
-        event.type = type;
+        event.type = body.front();
 
-        switch (type) {
+        switch (event.type) {
             case 'A':
             case 'F':
                 if (body[19] != 'B' && body[19] != 'S') {
-                    position.fail("invalid buy/sell indicator");
+                    pos.fail("invalid buy/sell indicator");
                 }
 
                 event.side = body[19] == 'B'
@@ -177,7 +184,6 @@ namespace itch {
 
                 event.shares = u32(data + 20);
                 event.price = u32(data + 32);
-
                 break;
 
             case 'E':
@@ -204,27 +210,168 @@ namespace itch {
         return event;
     }
 
-    void print_order(const Event &event) {
-        std::cout << " id=" << event.id;
-
-        const bool is_add =
-                event.type == 'A' || event.type == 'F';
-
-        if (is_add) {
-            std::cout << " side="
-                    << (event.side == Side::Buy ? 'B' : 'S');
+    void write_level(
+        std::ostream &out,
+        const std::optional<Level> &level
+    ) {
+        if (!level) {
+            out << ',';
+            return;
         }
 
-        if (event.type == 'U') {
-            std::cout << " new_id=" << event.new_id;
+        out << level->price / 10'000 << '.'
+                << std::setfill('0')
+                << std::setw(4)
+                << level->price % 10'000
+                << ',' << level->size;
+    }
+
+    const char *yes_no(bool value) {
+        return value ? "yes" : "no";
+    }
+
+    void replay(
+        std::istream &input,
+        const ReplayOptions &options,
+        std::ostream &csv,
+        std::ostream &diagnostics
+    ) {
+        FrameReader reader(input);
+
+        Book book;
+        Bbo previous;
+
+        std::optional<std::uint16_t> target;
+
+        std::uint64_t records = 0;
+        std::uint64_t order_events = 0;
+        std::uint64_t changes = 0;
+
+        bool itch_start = false;
+        bool itch_end = false;
+
+        if (!options.summary_only) {
+            csv << "record_no,timestamp_ns,bid_price,"
+                    "bid_size,ask_price,ask_size\n";
         }
 
-        if (event.type != 'D') {
-            std::cout << " shares=" << event.shares;
+        std::string_view body;
+
+        while (reader.next(body)) {
+            const auto &pos = reader.position;
+
+            const char type = checked_type(body, pos);
+
+            records++;
+
+            if (itch_end) {
+                pos.fail("message after ITCH end of messages");
+            }
+
+            if (type == 'S') {
+                if (body[11] == 'O') {
+                    itch_start = true;
+                }
+
+                if (body[11] == 'C') {
+                    itch_end = true;
+                }
+
+                continue;
+            }
+
+            const auto locate = static_cast<std::uint16_t>(
+                big_endian(body.data() + 1, 2)
+            );
+
+            if (type == 'R') {
+                auto symbol = body.substr(11, 8);
+
+                while (!symbol.empty() && symbol.back() == ' ') {
+                    symbol.remove_suffix(1);
+                }
+
+                if (symbol == options.symbol) {
+                    if (target && *target != locate) {
+                        pos.fail("conflicting stock locate for symbol");
+                    }
+
+                    target = locate;
+                }
+
+                continue;
+            }
+
+            if (!target || *target != locate) {
+                continue;
+            }
+
+            const auto event = decode_order(body, pos);
+
+            if (!event) {
+                continue;
+            }
+
+            order_events++;
+
+            try {
+                book.apply(*event);
+            } catch (const std::exception &error) {
+                pos.fail(error.what());
+            }
+
+            const auto current = book.bbo();
+
+            if (current == previous) {
+                continue;
+            }
+
+            previous = current;
+            changes++;
+
+            if (options.summary_only) {
+                continue;
+            }
+
+            const auto timestamp = big_endian(
+                body.data() + 5, 6
+            );
+
+            csv << pos.record_no << ',' << timestamp << ',';
+
+            write_level(csv, current.bid);
+
+            csv << ',';
+
+            write_level(csv, current.ask);
+
+            csv << '\n';
         }
 
-        if (is_add || event.type == 'U') {
-            std::cout << " price=" << event.price;
+        if (!target) {
+            reader.position.fail(
+                "symbol not found: " + options.symbol
+            );
+        }
+
+        if (!options.summary_only && !csv.flush()) {
+            throw std::runtime_error("CSV output write failed");
+        }
+
+        const bool complete = itch_start && itch_end && reader.binary_end;
+
+        diagnostics << "records=" << records
+                << " order_events=" << order_events
+                << " bbo_changes=" << changes
+                << " itch_start=" << yes_no(itch_start)
+                << " itch_end=" << yes_no(itch_end)
+                << " binary_end=" << yes_no(reader.binary_end)
+                << " status="
+                << (complete ? "complete" : "incomplete")
+                << '\n';
+
+        if (!diagnostics.flush()) {
+            throw std::runtime_error("summary output write failed");
         }
     }
 }
@@ -243,36 +390,9 @@ int main(int argc, char *argv[]) {
             );
         }
 
-        itch::FrameReader reader(input);
-        std::string_view body;
+        itch::ReplayOptions options{.symbol = "TEST"};
 
-        std::size_t count = 0;
-        std::size_t order_events = 0;
-
-        while (reader.next(body)) {
-            const auto &pos = reader.position;
-
-            const auto event = itch::decode_order(body, pos);
-
-            std::cout << pos.record_no << ' '
-                    << pos.byte_offset << ' '
-                    << body.front();
-
-            if (event) {
-                order_events++;
-                itch::print_order(*event);
-            }
-
-            std::cout << '\n';
-
-            count++;
-        }
-
-        std::cout << "records=" << count
-                << " order_events=" << order_events
-                << " binary_end="
-                << (reader.binary_end ? "yes" : "no")
-                << '\n';
+        itch::replay(input, options, std::cout, std::cerr);
 
         return 0;
     } catch (const std::exception &error) {
