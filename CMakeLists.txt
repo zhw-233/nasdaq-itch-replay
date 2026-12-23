@@ -12,6 +12,7 @@ add_executable(smoke tests/smoke.cpp)
 target_link_libraries(smoke PRIVATE itch_book)
 
 enable_testing()
+
 add_test(NAME first-quotes COMMAND smoke)
 
 add_executable(book-test tests/book_test.cpp)
@@ -19,6 +20,5 @@ target_link_libraries(book-test PRIVATE itch_book)
 
 add_test(NAME order-book COMMAND book-test)
 
-add_executable(frame-check src/replay.cpp)
-
-target_link_libraries(frame-check PRIVATE itch_book)
+add_executable(itch-replay src/main.cpp src/replay.cpp)
+target_link_libraries(itch-replay PRIVATE itch_book)

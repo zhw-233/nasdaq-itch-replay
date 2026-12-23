@@ -4,8 +4,8 @@
 #include <iomanip>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <iostream>
+#include <istream>
+#include <ostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -373,30 +373,5 @@ namespace itch {
         if (!diagnostics.flush()) {
             throw std::runtime_error("summary output write failed");
         }
-    }
-}
-
-int main(int argc, char *argv[]) {
-    try {
-        const char *path = argc > 1
-                               ? argv[1]
-                               : "out/test.itch";
-
-        std::ifstream input(path, std::ios::binary);
-
-        if (!input) {
-            throw std::runtime_error(
-                std::string("cannot open ") + path
-            );
-        }
-
-        itch::ReplayOptions options{.symbol = "TEST"};
-
-        itch::replay(input, options, std::cout, std::cerr);
-
-        return 0;
-    } catch (const std::exception &error) {
-        std::cerr << error.what() << '\n';
-        return 1;
     }
 }
