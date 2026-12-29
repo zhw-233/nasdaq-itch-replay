@@ -83,7 +83,7 @@ namespace itch {
 
             buffer_.resize(size);
 
-            if (!source_.read(buffer_.data(), size)) {
+            if (!source_.read(buffer_.data(), static_cast<std::streamsize>(size))) {
                 position.fail("truncated or unreadable frame body");
             }
 
