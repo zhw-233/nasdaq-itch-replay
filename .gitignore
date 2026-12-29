@@ -5,11 +5,14 @@
 /.idea/
 
 # CMake 构建产物
+/build/
 /cmake-build-*/
 /out/
 
-# Python 虚拟环境
+# Python 虚拟环境与缓存
 /.venv/
+__pycache__/
+*.py[cod]
 
 # macOS 系统文件
 .DS_Store
