@@ -120,6 +120,8 @@ cat build/example.itch | ./build/itch-replay --input - --symbol TEST --summary-o
 │   ├── book.cpp            # 订单与价位双索引维护及不变量校验
 │   ├── replay.cpp          # BinaryFILE 分帧、ITCH 5.0 解码与 CSV/摘要输出
 │   └── main.cpp            # CLI 参数解析、文件/stdin 输入分发与退出码控制
+├── scripts/
+│   └── bench.py            # 大样本合成行情生成与吞吐基线测量脚本
 └── tests/
     ├── smoke.cpp           # CTest [first-quotes]：基础建簿与双边报价演进冒烟验证
     ├── book_test.cpp       # CTest [order-book]：10 步手算生命周期 + 异常无损回滚与 64 位聚合断言
@@ -138,6 +140,27 @@ cat build/example.itch | ./build/itch-replay --input - --symbol TEST --summary-o
 - **离线顺序流式处理**：面向离线文件或管道字节流，不包含实时组播网络接收（如 MoldUDP64）与丢包重传恢复。
 - **基于会话标记的完整性判定**：`status=complete` 表示完整观测到 `S/O`（系统消息开始）、`S/C`（系统消息结束）以及 `BinaryFILE` 尾部 `0x0000` 结束帧；在已解析到目标股票目录的前提下，帧边界处的提前 EOF 会以退出码 `0` 输出 `status=incomplete`，而帧内截断、未找到目标股票或协议违规则返回退出码 `1`。标记完整性不替代上游序列号缺口检测。
 - **符号绑定与活跃单号约束**：通过 `R` 目录消息建立 `Stock Locate` 过滤后续订单事件，目录到达前的订单消息将被跳过；订单引用号唯一性约束作用于当前在簿的活跃订单。
+
+---
+
+## 性能基线（v1 STL 实现）
+
+- **环境**：Apple M5 / Apple clang 21.0.0 / `-DCMAKE_BUILD_TYPE=Release`（`-O3 -DNDEBUG`）
+- **样本**：`scripts/bench.py` 以固定种子 `20261230` 生成的单标的合成订单流（`30.33 MiB`，共 `1,000,003` 条记录，含 `1,000,000` 条覆盖全部 7 类订单的事件；热身后活跃订单控制在 500～5,000 笔且稳态分布偏向上限，买卖各 20 个价位档位，共触发 `52,373` 次 BBO 变化）
+- **口径**：端到端进程墙钟时间（含进程启动与文件读取）；样本预热 1 次进入 Page Cache 后连续运行 5 次取中位数：
+
+| 模式 | 中位耗时 | 吞吐量 | 摊销耗时 |
+| --- | --- | --- | --- |
+| `--summary-only`（解码 + 订单簿更新） | `0.0683 s` | `14.65 M records/s` | `68.3 ns/record` |
+| 完整 CSV 输出（`stdout` 重定向至 `DEVNULL`） | `0.0944 s` | `10.60 M records/s` | `94.4 ns/record` |
+
+复现命令：
+
+```bash
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release --parallel
+python3 scripts/bench.py --regenerate
+```
 
 ---
 
